@@ -1,7 +1,9 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
     function signed() { return request.auth != null; }
     function admin() { return signed() && me().role == 'admin'; }
     function staff() { return signed() && me().role in ['admin', 'teacher']; }
@@ -30,5 +32,36 @@ service cloud.firestore {
       allow write: if staff();
     }
     match /settings/{s} { allow read: if signed(); allow write: if admin(); }
+
+    match /paymentRequests/{requestId} {
+      function validCreate() {
+        return request.resource.data.keys().hasAll([
+            'customerUid', 'studentPhone', 'studentName', 'amount', 'orderId',
+            'upiTransactionReference', 'status', 'createdAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'customerUid', 'studentPhone', 'studentName', 'amount', 'orderId',
+            'upiTransactionReference', 'status', 'createdAt'
+          ])
+          && request.resource.data.customerUid == request.auth.uid
+          && request.resource.data.studentPhone == me().phone
+          && request.resource.data.studentName is string
+          && request.resource.data.studentName.size() > 0
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.orderId is string
+          && request.resource.data.orderId.size() > 0
+          && request.resource.data.upiTransactionReference is string
+          && request.resource.data.upiTransactionReference == request.resource.data.orderId
+          && request.resource.data.status == 'PENDING'
+          && request.resource.data.createdAt == request.time;
+      }
+      allow create: if signed() && validCreate();
+      allow read: if admin() || (signed() && resource.data.customerUid == request.auth.uid);
+      allow update: if admin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['PENDING', 'PAID', 'REJECTED'];
+      allow delete: if false;
+    }
   }
 }
